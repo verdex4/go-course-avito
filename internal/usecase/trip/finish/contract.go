@@ -22,14 +22,22 @@ type (
 	metrics interface {
 		AddTripFinished(ctx context.Context, n int64)
 	}
+	eventPublisher interface {
+		PublishTripCompleted(ctx context.Context, trip *model.Trip) error
+	}
 )
 
 type UseCase struct {
-	repo    tripRepository
-	tx      txManager
-	metrics metrics
+	repo      tripRepository
+	tx        txManager
+	metrics   metrics
+	publisher eventPublisher
 }
 
 func New(repo tripRepository, tx txManager, m metrics) *UseCase {
 	return &UseCase{repo: repo, tx: tx, metrics: m}
+}
+
+func NewWithPublisher(repo tripRepository, tx txManager, m metrics, publisher eventPublisher) *UseCase {
+	return &UseCase{repo: repo, tx: tx, metrics: m, publisher: publisher}
 }

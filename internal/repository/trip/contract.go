@@ -18,4 +18,5 @@ type TripRepository interface {
 	UpdateLastPositionAt(ctx context.Context, tripID uuid.UUID, recordedAt time.Time) error
 	GetPositions(ctx context.Context, tripID uuid.UUID) ([]*model.TripPosition, error)
 	GetStaleTrips(ctx context.Context, staleAfter time.Duration) ([]*model.Trip, error)
+	SaveProcessedCommand(ctx context.Context, commandID, tripID uuid.UUID) (inserted bool, err error)
 }
