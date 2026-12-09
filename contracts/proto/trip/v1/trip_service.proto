@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package tripgo.trip.v1;
 
-option go_package = "github.com/example/tripgo/gen/trip/v1;tripv1";
+option go_package = "github.com/verdex4/go-course-avito/internal/generated/trip/v1;tripv1";
 
 import "google/protobuf/timestamp.proto";
 
@@ -16,8 +16,8 @@ service TripService {
   rpc AddPosition(AddPositionRequest) returns (Position);
   rpc ListPositions(ListPositionsRequest) returns (ListPositionsResponse);
 
-  // Задание со звёздочкой: подписка на координаты поездки.
-  // rpc WatchTripPositions(WatchTripPositionsRequest) returns (stream Position);
+  // Задание со звёздочкой: подписка на координаты поездки в реальном времени.
+  rpc WatchTripPositions(WatchTripPositionsRequest) returns (stream Position);
 }
 
 message Coordinates {
@@ -32,7 +32,7 @@ enum TripStatus {
 }
 
 message Trip {
-  string id = 1;
+  string trip_id = 1;
   string user_id = 2;
   string driver_id = 3;
   Coordinates start_point = 4;
@@ -82,4 +82,8 @@ message ListPositionsRequest {
 
 message ListPositionsResponse {
   repeated Position positions = 1;
+}
+
+message WatchTripPositionsRequest {
+  string trip_id = 1;
 }

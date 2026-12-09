@@ -133,7 +133,11 @@ func TestPool_Deduplication(t *testing.T) {
 	workerStarted := make(chan struct{})
 	workerProceed := make(chan struct{})
 	gw := &fakeGateway{onCall: func() {
-		close(workerStarted)
+		// Сигналим только при первом вызове; канал закрывается один раз.
+		select {
+		case workerStarted <- struct{}{}:
+		default:
+		}
 		<-workerProceed
 	}}
 	metrics := &fakeMetrics{}
@@ -145,7 +149,8 @@ func TestPool_Deduplication(t *testing.T) {
 	<-workerStarted
 
 	ft.Tick()
-	<-workerStarted
+	require.Eventually(t, func() bool { return metrics.duplicate.Load() == 1 },
+		time.Second, time.Millisecond)
 
 	assert.Equal(t, int64(1), metrics.queued.Load())
 	assert.Equal(t, int64(1), metrics.duplicate.Load())
