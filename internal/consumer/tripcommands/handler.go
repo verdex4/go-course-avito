@@ -82,6 +82,7 @@ func (c *Consumer) handle(ctx context.Context, record *kgo.Record) error {
 		}
 
 		in := createUC.Input{
+			ID:       &tripID,
 			UserID:   cmd.UserID,
 			DriverID: cmd.DriverID,
 			StartPoint: model.Coordinates{

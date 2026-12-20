@@ -33,10 +33,11 @@ type TripCompletedEvent struct {
 }
 
 type Producer struct {
-	client    *kgo.Client
-	topic     string
-	logger    *slog.Logger
-	published metric.Int64Counter
+	client          *kgo.Client
+	topic           string
+	logger          *slog.Logger
+	published       metric.Int64Counter
+	publishDuration metric.Float64Histogram
 }
 
 func NewProducer(brokers []string, topic string, logger *slog.Logger, meter metric.Meter) (*Producer, error) {
@@ -52,11 +53,18 @@ func NewProducer(brokers []string, topic string, logger *slog.Logger, meter metr
 		metric.WithDescription("Number of published trip events"),
 	)
 
+	publishDuration, _ := meter.Float64Histogram(
+		"messaging.publish.duration",
+		metric.WithDescription("Duration of message publishing to Kafka topic"),
+		metric.WithUnit("s"),
+	)
+
 	return &Producer{
-		client:    client,
-		topic:     topic,
-		logger:    logger,
-		published: published,
+		client:          client,
+		topic:           topic,
+		logger:          logger,
+		published:       published,
+		publishDuration: publishDuration,
 	}, nil
 }
 
@@ -110,7 +118,17 @@ func (p *Producer) PublishTripCompleted(ctx context.Context, trip *model.Trip) e
 		Headers: headers,
 	}
 
-	if err := p.client.ProduceSync(ctx, record).FirstErr(); err != nil {
+	startTime := time.Now()
+	err = p.client.ProduceSync(ctx, record).FirstErr()
+	duration := time.Since(startTime).Seconds()
+
+	p.publishDuration.Record(ctx, duration,
+		metric.WithAttributes(
+			attribute.String("messaging.destination.name", p.topic),
+		),
+	)
+
+	if err != nil {
 		span.RecordError(err)
 		p.logger.ErrorContext(ctx, "failed to publish trip completed event",
 			"trip_id", trip.ID.String(),

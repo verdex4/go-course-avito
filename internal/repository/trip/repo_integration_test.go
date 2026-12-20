@@ -5,12 +5,16 @@ package trip_test
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +22,22 @@ import (
 	"github.com/verdex4/go-course-avito/internal/model"
 	repoTrip "github.com/verdex4/go-course-avito/internal/repository/trip"
 )
+
+func TestMain(m *testing.M) {
+	if _, file, _, ok := runtime.Caller(0); ok {
+		root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file))))
+		envPath := filepath.Join(root, ".env")
+
+		if err := godotenv.Load(envPath); err != nil {
+			log.Printf("WARN: failed to download %s: %v", envPath, err)
+		} else {
+			log.Printf("INFO: downloaded %s", envPath)
+		}
+	}
+
+	code := m.Run()
+	os.Exit(code)
+}
 
 func testDBURL(t *testing.T) string {
 	url := os.Getenv("DATABASE_URL")

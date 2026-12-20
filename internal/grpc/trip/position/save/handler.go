@@ -2,15 +2,14 @@ package save
 
 import (
 	"context"
-	"errors"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	domaintrip "github.com/verdex4/go-course-avito/internal/domain/trip"
 	tripv1 "github.com/verdex4/go-course-avito/internal/generated/trip/v1"
 	grpcconvert "github.com/verdex4/go-course-avito/internal/grpc/trip/convert"
+	tripstatus "github.com/verdex4/go-course-avito/internal/grpc/trip/status"
 	"github.com/verdex4/go-course-avito/internal/model"
 	saveUC "github.com/verdex4/go-course-avito/internal/usecase/trip/position/save"
 )
@@ -58,7 +57,7 @@ func (h *Handler) AddPosition(
 
 	pos, err := h.uc.Execute(ctx, in)
 	if err != nil {
-		return nil, mapDomainError(err)
+		return nil, tripstatus.From(err)
 	}
 
 	if h.hub != nil {
@@ -66,19 +65,4 @@ func (h *Handler) AddPosition(
 	}
 
 	return grpcconvert.ToPositionProto(pos), nil
-}
-
-func mapDomainError(err error) error {
-	switch {
-	case domaintrip.IsValidationError(err):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, domaintrip.ErrTripNotFound):
-		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, domaintrip.ErrTripCompleted):
-		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, domaintrip.ErrDriverBusy):
-		return status.Error(codes.AlreadyExists, err.Error())
-	default:
-		return status.Error(codes.Internal, "internal error")
-	}
 }

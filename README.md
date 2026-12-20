@@ -9,7 +9,7 @@ make migrate
 make run
 ```
 
-Генерация кода (proto + моки):
+Генерация кода (proto + моки, используется buf вместо protoc):
 ```bash
 make generate
 ```
@@ -18,6 +18,7 @@ make generate
 ```bash
 make lint
 make test
+make test-integration
 ```
 
 ## Переменные окружения (лаб. 4)
@@ -59,7 +60,7 @@ grpcurl -plaintext -d '{"trip_id":"<UUID>"}' localhost:9091 tripgo.trip.v1.TripS
 | `ErrDriverBusy` | `ALREADY_EXISTS` | `409` |
 | прочее | `INTERNAL` | `500` |
 
-Маппинг собран в одном месте - `internal/grpc/trip/server.go` (`StatusFrom`), по аналогии с `domainerror.Problem` в HTTP-слое.
+Маппинг собран в одном месте - `internal/grpc/trip/status/status.go` (`From`), по аналогии с `domainerror.Problem` в HTTP-слое.
 
 ## Kafka: топики, ключи, заголовки
 

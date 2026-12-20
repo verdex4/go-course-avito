@@ -24,6 +24,7 @@ type (
 )
 
 type Input struct {
+	ID             *uuid.UUID // Optional: if provided, will be used instead of generating a new one
 	IdempotencyKey *uuid.UUID
 	UserID         uuid.UUID
 	DriverID       uuid.UUID

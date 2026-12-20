@@ -2,20 +2,16 @@ package trip
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
-	"google.golang.org/grpc/status"
 
-	domaintrip "github.com/verdex4/go-course-avito/internal/domain/trip"
 	tripv1 "github.com/verdex4/go-course-avito/internal/generated/trip/v1"
 	grpcCreate "github.com/verdex4/go-course-avito/internal/grpc/trip/create"
 	grpcFinish "github.com/verdex4/go-course-avito/internal/grpc/trip/finish"
@@ -82,21 +78,6 @@ func (s *TripServiceServer) ListPositions(ctx context.Context, req *tripv1.ListP
 
 func (s *TripServiceServer) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stream tripv1.TripService_WatchTripPositionsServer) error {
 	return s.watchHandler.WatchTripPositions(req, stream)
-}
-
-func StatusFrom(err error) error {
-	switch {
-	case domaintrip.IsValidationError(err):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, domaintrip.ErrTripNotFound):
-		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, domaintrip.ErrTripCompleted):
-		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, domaintrip.ErrDriverBusy):
-		return status.Error(codes.AlreadyExists, err.Error())
-	default:
-		return status.Error(codes.Internal, "internal error")
-	}
 }
 
 func SetupServer(

@@ -47,6 +47,7 @@ type Consumer struct {
 	tx          txManager
 	logger      *slog.Logger
 	consumed    metric.Int64Counter
+	lag         metric.Int64Gauge
 }
 
 func New(
@@ -59,13 +60,18 @@ func New(
 	tx txManager,
 	logger *slog.Logger,
 	meter metric.Meter,
+	opts ...kgo.Opt,
 ) (*Consumer, error) {
-	client, err := kgo.NewClient(
+	defaultOpts := make([]kgo.Opt, 0, 4+len(opts))
+	defaultOpts = append(defaultOpts,
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(consumerGroup),
 		kgo.ConsumeTopics(topic),
 		kgo.DisableAutoCommit(),
 	)
+	defaultOpts = append(defaultOpts, opts...)
+
+	client, err := kgo.NewClient(defaultOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("create kafka consumer client: %w", err)
 	}
@@ -83,6 +89,11 @@ func New(
 		metric.WithDescription("Number of consumed trip commands"),
 	)
 
+	lag, _ := meter.Int64Gauge(
+		"tripgo.consumer.lag",
+		metric.WithDescription("Number of unread messages in the topic"),
+	)
+
 	return &Consumer{
 		client:      client,
 		dlqClient:   dlqClient,
@@ -92,6 +103,7 @@ func New(
 		tx:          tx,
 		logger:      logger,
 		consumed:    consumed,
+		lag:         lag,
 	}, nil
 }
 
@@ -109,10 +121,34 @@ func (c *Consumer) Start(ctx context.Context) {
 			c.logger.ErrorContext(ctx, "kafka fetch error", "error", err)
 		})
 
+		c.updateLag(ctx, fetches)
+
 		fetches.EachRecord(func(record *kgo.Record) {
 			c.processRecord(ctx, record)
 		})
 	}
+}
+
+func (c *Consumer) updateLag(ctx context.Context, fetches kgo.Fetches) {
+	var totalLag int64
+	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
+		if p.HighWatermark > 0 {
+			lastOffset := int64(-1)
+			p.EachRecord(func(r *kgo.Record) {
+				if r.Offset > lastOffset {
+					lastOffset = r.Offset
+				}
+			})
+
+			if lastOffset >= 0 {
+				lag := p.HighWatermark - lastOffset - 1
+				if lag > 0 {
+					totalLag += lag
+				}
+			}
+		}
+	})
+	c.lag.Record(ctx, totalLag)
 }
 
 func (c *Consumer) Close() {
