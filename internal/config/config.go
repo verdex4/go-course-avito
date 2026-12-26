@@ -32,8 +32,15 @@ type Config struct {
 	PositionStaleAfter    time.Duration
 	PositionWorkers       int
 	PositionQueueSize     int
-	PushHTTPURL           string
 	PushRequestTimeout    time.Duration
+
+	GRPCAddr             string
+	PushGRPCAddr         string
+	BrokerBrokers        string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
 }
 
 func Load() (*Config, error) {
@@ -140,17 +147,53 @@ func Load() (*Config, error) {
 	}
 	cfg.PositionQueueSize = positionQueueSize
 
-	pushHTTPURL := os.Getenv("PUSH_HTTP_URL")
-	if pushHTTPURL == "" {
-		return nil, fmt.Errorf("PUSH_HTTP_URL is required")
-	}
-	cfg.PushHTTPURL = pushHTTPURL
-
 	pushRequestTimeout, err := parseDuration("PUSH_REQUEST_TIMEOUT", "1s")
 	if err != nil {
 		return nil, fmt.Errorf("invalid PUSH_REQUEST_TIMEOUT: %w", err)
 	}
 	cfg.PushRequestTimeout = pushRequestTimeout
+
+	grpcAddr := os.Getenv("GRPC_ADDR")
+	if grpcAddr == "" {
+		return nil, fmt.Errorf("GRPC_ADDR is required")
+	}
+	cfg.GRPCAddr = grpcAddr
+
+	pushGRPCAddr := os.Getenv("PUSH_GRPC_ADDR")
+	if pushGRPCAddr == "" {
+		return nil, fmt.Errorf("PUSH_GRPC_ADDR is required")
+	}
+	cfg.PushGRPCAddr = pushGRPCAddr
+
+	brokerBrokers := os.Getenv("BROKER_BROKERS")
+	if brokerBrokers == "" {
+		return nil, fmt.Errorf("BROKER_BROKERS is required")
+	}
+	cfg.BrokerBrokers = brokerBrokers
+
+	tripEventsTopic := os.Getenv("TRIP_EVENTS_TOPIC")
+	if tripEventsTopic == "" {
+		return nil, fmt.Errorf("TRIP_EVENTS_TOPIC is required")
+	}
+	cfg.TripEventsTopic = tripEventsTopic
+
+	tripCommandsTopic := os.Getenv("TRIP_COMMANDS_TOPIC")
+	if tripCommandsTopic == "" {
+		return nil, fmt.Errorf("TRIP_COMMANDS_TOPIC is required")
+	}
+	cfg.TripCommandsTopic = tripCommandsTopic
+
+	tripCommandsDLQTopic := os.Getenv("TRIP_COMMANDS_DLQ_TOPIC")
+	if tripCommandsDLQTopic == "" {
+		return nil, fmt.Errorf("TRIP_COMMANDS_DLQ_TOPIC is required")
+	}
+	cfg.TripCommandsDLQTopic = tripCommandsDLQTopic
+
+	consumerGroup := os.Getenv("CONSUMER_GROUP")
+	if consumerGroup == "" {
+		return nil, fmt.Errorf("CONSUMER_GROUP is required")
+	}
+	cfg.ConsumerGroup = consumerGroup
 
 	return cfg, nil
 }

@@ -39,26 +39,25 @@ func (m *manager) Do(ctx context.Context, fn func(ctx context.Context) error) er
 	}
 
 	ctxWithTx := context.WithValue(ctx, txKey, tx)
+	cleanupCtx := context.WithoutCancel(ctx)
 
 	defer func() {
 		if r := recover(); r != nil {
-			_ = tx.Rollback(ctx)
+			_ = tx.Rollback(cleanupCtx)
 			panic(r)
 		}
 	}()
 
-	err = fn(ctxWithTx)
-	if err != nil {
-		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
-			return fmt.Errorf("fn error: %v, rollback error: %w", err, rollbackErr)
+	if err := fn(ctxWithTx); err != nil {
+		if rbErr := tx.Rollback(cleanupCtx); rbErr != nil {
+			return fmt.Errorf("fn error: %w, rollback error: %w", err, rbErr)
 		}
 		return err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(cleanupCtx); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
-
 	return nil
 }
 

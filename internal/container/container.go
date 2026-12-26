@@ -6,23 +6,32 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/verdex4/go-course-avito/internal/config"
+	tripCmdConsumer "github.com/verdex4/go-course-avito/internal/consumer/tripcommands"
 	gatewayPush "github.com/verdex4/go-course-avito/internal/gateway/push"
 	api "github.com/verdex4/go-course-avito/internal/generated"
+	pushv1 "github.com/verdex4/go-course-avito/internal/generated/push/v1"
+	grpctrip "github.com/verdex4/go-course-avito/internal/grpc/trip"
 	httpMiddleware "github.com/verdex4/go-course-avito/internal/http/middleware"
 	createHandler "github.com/verdex4/go-course-avito/internal/http/trip/create"
 	finishHandler "github.com/verdex4/go-course-avito/internal/http/trip/finish"
 	getHandler "github.com/verdex4/go-course-avito/internal/http/trip/get"
 	listPositionHandler "github.com/verdex4/go-course-avito/internal/http/trip/position/list"
 	savePositionHandler "github.com/verdex4/go-course-avito/internal/http/trip/position/save"
+	kafkaInfra "github.com/verdex4/go-course-avito/internal/infra/kafka"
 	"github.com/verdex4/go-course-avito/internal/infra/postgres/transaction"
 	"github.com/verdex4/go-course-avito/internal/infra/telemetry"
 	repoTrip "github.com/verdex4/go-course-avito/internal/repository/trip"
@@ -38,8 +47,12 @@ type App struct {
 	cfg           *config.Config
 	pool          *pgxpool.Pool
 	server        *http.Server
+	grpcServer    *grpc.Server
 	telemetry     *telemetry.Telemetry
 	positionsPool *positions.Pool
+	producer      *kafkaInfra.Producer
+	consumer      *tripCmdConsumer.Consumer
+	pushConn      *grpc.ClientConn
 }
 
 func New(cfg *config.Config) (*App, error) {
@@ -79,10 +92,30 @@ func New(cfg *config.Config) (*App, error) {
 
 	createUsecase := createUC.New(tripRepo, txManager, tel.Metrics)
 	getUsecase := getUC.New(tripRepo)
-	finishUsecase := finishUC.New(tripRepo, txManager, tel.Metrics)
 
-	// Gateway Push Service
-	pushGateway := gatewayPush.New(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+	// Kafka Producer (для событий о завершении поездки)
+	brokers := strings.Split(cfg.BrokerBrokers, ",")
+	producer, err := kafkaInfra.NewProducer(brokers, cfg.TripEventsTopic, tel.Logger, tel.Meter)
+	if err != nil {
+		dbPool.Close()
+		return nil, fmt.Errorf("create kafka producer: %w", err)
+	}
+
+	finishUsecase := finishUC.NewWithPublisher(tripRepo, txManager, tel.Metrics, producer)
+
+	// gRPC Push Service Gateway
+	pushConn, err := grpc.NewClient(cfg.PushGRPCAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+	)
+	if err != nil {
+		producer.Close()
+		dbPool.Close()
+		return nil, fmt.Errorf("create push grpc client: %w", err)
+	}
+
+	pushClient := pushv1.NewPushServiceClient(pushConn)
+	pushGateway := gatewayPush.NewGRPC(pushClient, cfg.PushRequestTimeout, tel.Logger)
 
 	// Worker Pool для координат
 	poolCfg := positions.Config{
@@ -122,14 +155,12 @@ func New(cfg *config.Config) (*App, error) {
 		listPosition: listPositionH,
 	}
 
-	// Передаем опции, включая обработчик ошибок
 	api.HandlerWithOptions(apiWrapper, api.ChiServerOptions{
 		BaseRouter: router,
 		BaseURL:    "/api/v1",
 		ErrorHandlerFunc: func(rw http.ResponseWriter, r *http.Request, err error) {
 			rw.Header().Set("Content-Type", "application/problem+json")
 			rw.WriteHeader(http.StatusBadRequest)
-
 			detail := err.Error()
 			problem := api.Problem{
 				Type:   "about:blank",
@@ -137,7 +168,6 @@ func New(cfg *config.Config) (*App, error) {
 				Status: http.StatusBadRequest,
 				Detail: &detail,
 			}
-
 			_ = json.NewEncoder(rw).Encode(problem)
 		},
 	})
@@ -161,12 +191,29 @@ func New(cfg *config.Config) (*App, error) {
 		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
+	grpcServer, _ := grpctrip.SetupServer(createUsecase, getUsecase, finishUsecase, savePositionUsecase, listPositionUsecase, tel)
+
+	consumer, err := tripCmdConsumer.New(
+		brokers, cfg.TripCommandsTopic, cfg.TripCommandsDLQTopic, cfg.ConsumerGroup,
+		createUsecase, tripRepo, txManager, tel.Logger, tel.Meter,
+	)
+	if err != nil {
+		producer.Close()
+		dbPool.Close()
+		_ = pushConn.Close()
+		return nil, fmt.Errorf("create kafka consumer: %w", err)
+	}
+
 	return &App{
 		cfg:           cfg,
 		pool:          dbPool,
 		server:        srv,
+		grpcServer:    grpcServer,
 		telemetry:     tel,
 		positionsPool: positionsPool,
+		producer:      producer,
+		consumer:      consumer,
+		pushConn:      pushConn,
 	}, nil
 }
 
@@ -180,6 +227,19 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}()
 
+	// Запускаем gRPC сервер
+	go func() {
+		lis, err := net.Listen("tcp", a.cfg.GRPCAddr)
+		if err != nil {
+			errCh <- fmt.Errorf("grpc listen: %w", err)
+			return
+		}
+		a.telemetry.Logger.Info("starting gRPC server", "addr", a.cfg.GRPCAddr)
+		if err := a.grpcServer.Serve(lis); err != nil {
+			errCh <- fmt.Errorf("grpc serve: %w", err)
+		}
+	}()
+
 	// Запускаем пул воркеров в отдельной горутине с собственным контекстом
 	poolCtx, poolCancel := context.WithCancel(context.Background())
 	poolDone := make(chan struct{})
@@ -188,30 +248,43 @@ func (a *App) Run(ctx context.Context) error {
 		a.positionsPool.Start(poolCtx)
 	}()
 
+	// Запускаем Kafka consumer
+	consumerCtx, consumerCancel := context.WithCancel(context.Background())
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		a.consumer.Start(consumerCtx)
+	}()
+
 	select {
 	case err := <-errCh:
 		poolCancel()
+		consumerCancel()
 		<-poolDone
+		<-consumerDone
 		return fmt.Errorf("server error: %w", err)
 	case <-ctx.Done():
 		a.telemetry.Logger.Info("received shutdown signal")
 	}
 
-	return a.shutdown(poolCancel, poolDone)
+	return a.shutdown(poolCancel, poolDone, consumerCancel, consumerDone)
 }
 
-func (a *App) shutdown(poolCancel context.CancelFunc, poolDone <-chan struct{}) error {
+func (a *App) shutdown(
+	poolCancel context.CancelFunc, poolDone <-chan struct{},
+	consumerCancel context.CancelFunc, consumerDone <-chan struct{},
+) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.ShutdownTimeout)
 	defer cancel()
 
 	slog.Info("shutting down server", "timeout", a.cfg.ShutdownTimeout)
 
-	// 1. Останавливаем HTTP-сервер — прекращаем принимать новые запросы
 	if err := a.server.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("server shutdown failed: %w", err)
 	}
 
-	// 2. Останавливаем сканер; воркеры дорабатывают очередь
+	a.grpcServer.GracefulStop()
+
 	poolCancel()
 	select {
 	case <-poolDone:
@@ -219,12 +292,24 @@ func (a *App) shutdown(poolCancel context.CancelFunc, poolDone <-chan struct{}) 
 		slog.Warn("positions pool did not stop in time")
 	}
 
-	// 3. Закрываем телеметрию
+	consumerCancel()
+	select {
+	case <-consumerDone:
+	case <-shutdownCtx.Done():
+		slog.Warn("kafka consumer did not stop in time")
+	}
+	a.consumer.Close()
+
+	a.producer.Close()
+
+	if err := a.pushConn.Close(); err != nil {
+		a.telemetry.Logger.Error("push grpc conn close failed", "error", err)
+	}
+
 	if err := a.telemetry.Shutdown(shutdownCtx); err != nil {
 		a.telemetry.Logger.Error("telemetry shutdown failed", "error", err)
 	}
 
-	// 4. Закрываем пул БД
 	a.pool.Close()
 	a.telemetry.Logger.Info("gracefully stopped")
 	return nil

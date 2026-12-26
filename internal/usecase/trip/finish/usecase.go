@@ -42,5 +42,11 @@ func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (*model.Trip, erro
 
 	uc.metrics.AddTripFinished(ctx, 1)
 
+	if uc.publisher != nil {
+		if pubErr := uc.publisher.PublishTripCompleted(ctx, result); pubErr != nil {
+			_ = pubErr
+		}
+	}
+
 	return result, nil
 }

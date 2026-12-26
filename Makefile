@@ -3,15 +3,16 @@ export $(shell test -f .env && sed 's/=.*//' .env)
 
 .PHONY: generate migrate migrate-down run test lint test test-integration
 
-# Генерация кода: OpenAPI и моки для тестов
+# Генерация кода: OpenAPI, моки для тестов, protobuf из contracts/proto/trip/v1/trip_service.proto
 generate:
-	@echo "Generating OpenAPI code and tests mocks..."
+	@echo "Generating OpenAPI code, mocks, and protobuf..."
 	mkdir -p internal/generated
 	go tool oapi-codegen \
 		-generate types,chi-server \
 		-package api \
 		-o internal/generated/api.gen.go \
 		contracts/openapi/trip-service.openapi.yaml
+	go tool buf generate
 	go generate ./...
 
 # Накатывание миграций PostgreSQL через goose
@@ -44,4 +45,4 @@ test:
 # CGO_ENABLED=1 - включение race detector
 test-integration:
 	@echo "Running integration tests..."
-	CGO_ENABLED=1 go test -race -tags=integration -cover ./internal/repository/...
+	CGO_ENABLED=1 go test -race -tags=integration -cover ./internal/repository/... ./internal/consumer/...

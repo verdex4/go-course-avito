@@ -12,7 +12,6 @@ import (
 	"github.com/verdex4/go-course-avito/internal/model"
 )
 
-// Execute возвращает (*model.Trip, isNew bool, error)
 func (uc *UseCase) Execute(ctx context.Context, in Input) (*model.Trip, bool, error) {
 	if in.IdempotencyKey != nil {
 		existing, err := uc.repo.GetByIdempotencyKey(ctx, *in.IdempotencyKey)
@@ -31,8 +30,13 @@ func (uc *UseCase) Execute(ctx context.Context, in Input) (*model.Trip, bool, er
 		return nil, false, fmt.Errorf("validate: %w", err)
 	}
 
+	tripID := uuid.New()
+	if in.ID != nil {
+		tripID = *in.ID
+	}
+
 	t := &model.Trip{
-		ID:             uuid.New(),
+		ID:             tripID,
 		IdempotencyKey: in.IdempotencyKey,
 		UserID:         in.UserID,
 		DriverID:       in.DriverID,
